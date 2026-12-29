@@ -1,0 +1,47 @@
+# Python virtual environments
+.venv*/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local data and checkpoints
+data/
+checkpoints/
+*.parquet
+
+# Airflow runtime
+.airflow/
+airflow.db
+airflow.cfg
+
+# Logs
+logs/
+*.log
+
+# Spark runtime
+spark-warehouse/
+metastore_db/
+derby.log
+
+# Credentials and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+secrets/
+
+# macOS
+.DS_Store
+
+# IDE settings
+.vscode/
+.idea/
+
+# Jupyter
+.ipynb_checkpoints/
