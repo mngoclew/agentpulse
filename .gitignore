@@ -45,3 +45,10 @@ secrets/
 
 # Jupyter
 .ipynb_checkpoints/
+
+# Approved public dashboard snapshots
+!/dashboard/demo_data/agg_benchmark_performance.parquet
+!/dashboard/demo_data/agg_model_performance.parquet
+!/dashboard/demo_data/agg_harness_performance.parquet
+!/dashboard/demo_data/agg_daily_reliability.parquet
+!/dashboard/demo_data/agg_minute_metrics.parquet

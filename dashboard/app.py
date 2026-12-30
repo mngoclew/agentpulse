@@ -10,9 +10,11 @@ from deltalake import DeltaTable
 # 1. Configuration
 
 ROOT = Path(__file__).resolve().parents[1]
+
 GOLD = ROOT / "data/gold"
 STREAM_GOLD = ROOT / "data/streaming/gold"
 MONITORING = ROOT / "data/monitoring/airflow_events.jsonl"
+DEMO = ROOT / "dashboard/demo_data"
 
 st.set_page_config(
     page_title="AgentPulse Analytics",
@@ -33,19 +35,90 @@ px.defaults.color_discrete_sequence = COLORS
 px.defaults.template = "plotly_white"
 
 
-# 2. Data access
+# 2. Helper functions
 
-def read_delta(path):
+def read_data(path):
+    if public_demo:
+        snapshot = DEMO / f"{path.name}.parquet"
+
+        if not snapshot.exists():
+            st.warning(f"Snapshot unavailable: {path.name}")
+            return pd.DataFrame()
+
+        return pd.read_parquet(snapshot)
+
     if not (path / "_delta_log").exists():
-        st.warning(f"Delta table not found: {path.name}")
+        st.warning(f"Delta table unavailable: {path.name}")
         return pd.DataFrame()
 
-    return (
-        DeltaTable(str(path))
-        .to_pyarrow_dataset()
-        .to_table()
-        .to_pandas()
+    return DeltaTable(str(path)).to_pyarrow_dataset().to_table().to_pandas()
+
+
+def percentage(numerator, denominator):
+    return numerator / denominator * 100 if denominator else 0.0
+
+
+def compact_number(value):
+    if value >= 1_000_000_000:
+        return f"{value / 1_000_000_000:.2f}B"
+    if value >= 1_000_000:
+        return f"{value / 1_000_000:.2f}M"
+    if value >= 1_000:
+        return f"{value / 1_000:.2f}K"
+    return f"{value:,.0f}"
+
+
+def display_table(df, first=None):
+    columns = [
+        col for col in df.columns
+        if not col.endswith("_key")
+    ]
+
+    first = [
+        col for col in (first or [])
+        if col in columns
+    ]
+
+    columns = first + [
+        col for col in columns
+        if col not in first
+    ]
+
+    st.dataframe(df[columns], hide_index=True)
+
+
+def chart(fig):
+    fig.update_layout(
+        template="plotly_white",
+        colorway=COLORS,
+        height=400,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(
+            family="Space Grotesk, Arial",
+            color="#2C2425",
+            size=13
+        ),
+        title_font=dict(
+            family="Fraunces, Georgia",
+            size=22,
+            color="#2C2425"
+        ),
+        margin=dict(l=20, r=20, t=70, b=30),
+        legend_title_text=""
     )
+
+    fig.update_xaxes(
+        showgrid=False,
+        automargin=True
+    )
+
+    fig.update_yaxes(
+        gridcolor="#E4DACE",
+        automargin=True
+    )
+
+    st.plotly_chart(fig, theme=None)
 
 
 def read_monitoring():
@@ -62,67 +135,39 @@ def read_monitoring():
     return pd.DataFrame(events)
 
 
-def percentage(numerator, denominator):
-    if denominator == 0:
-        return 0.0
-
-    return numerator / denominator * 100
-
-
-def chart(fig):
-
-    fig.update_layout(
-        template="plotly_white",
-        colorway=COLORS,
-        height=400,
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-
-        font=dict(
-            family="Space Grotesk, Arial",
-            color="#2C2425",
-            size=13
-        ),
-
-        title_font=dict(
-            family="Fraunces, Georgia",
-            size=22,
-            color="#2C2425"
-        ),
-
-        margin=dict(l=20, r=20, t=60, b=30),
-        legend_title_text=""
-    )
-
-    fig.update_xaxes(
-        showgrid=False,
-        automargin=True
-    )
-
-    fig.update_yaxes(
-        gridcolor="#E4DACE",
-        automargin=True
-    )
-
-    if fig.layout.xaxis.title.text == "window_start":
-
-        fig.update_xaxes(
-            type="category",
-            title_text="Observed Windows (UTC)",
-            tickangle=-30
-        )
-
-        fig.update_traces(
-            mode="markers",
-            selector=dict(type="scatter")
-        )
-
-    st.plotly_chart(fig, theme=None)
-
-# 3. Navigation
+# 3. Navigation and data source
 
 st.sidebar.title("AgentPulse")
 st.sidebar.caption("AI Agent Observability Platform")
+
+local_available = (
+    GOLD / "agg_benchmark_performance" / "_delta_log"
+).exists()
+
+demo_available = (
+    DEMO / "agg_benchmark_performance.parquet"
+).exists()
+
+modes = []
+
+if local_available:
+    modes.append("Local Mode")
+
+if demo_available:
+    modes.append("Public Demo")
+
+if not modes:
+    st.error("No dashboard data available.")
+    st.stop()
+
+mode = st.sidebar.radio(
+    "Data Mode",
+    modes
+)
+
+public_demo = mode == "Public Demo"
+
+st.sidebar.divider()
 
 page = st.sidebar.radio(
     "Navigation",
@@ -135,41 +180,61 @@ page = st.sidebar.radio(
 )
 
 st.sidebar.divider()
-st.sidebar.button("Refresh data")
-st.sidebar.caption("Data source: Delta Lake")
 
-# 4. Agent performance
+if public_demo:
+    st.sidebar.caption("Source: Parquet snapshots")
+    st.info(
+        "Public Demo — historical data and replay results. "
+        "Live infrastructure is not connected."
+    )
+else:
+    st.sidebar.button("Refresh data")
+    st.sidebar.caption("Source: Delta Lake and local logs")
+
+
+# 4. Agent Performance
 
 if page == "Agent Performance":
 
     st.title("Agent Performance")
     st.caption("Historical performance across AI agents")
 
-    benchmark = read_delta(
+    benchmark = read_data(
         GOLD / "agg_benchmark_performance"
     )
 
-    model = read_delta(
+    model = read_data(
         GOLD / "agg_model_performance"
     )
 
-    harness = read_delta(
+    harness = read_data(
         GOLD / "agg_harness_performance"
     )
 
     if benchmark.empty or model.empty or harness.empty:
         st.stop()
 
-    total_sessions = benchmark["total_sessions"].sum()
-    total_spans = benchmark["total_spans"].sum()
     total_tokens = benchmark["total_tokens"].sum()
 
-    a, b, c, d = st.columns(4)
+    c1, c2, c3, c4 = st.columns(4)
 
-    a.metric("Total Sessions", f"{total_sessions:,.0f}")
-    b.metric("Total Spans", f"{total_spans:,.0f}")
-    c.metric("AI Models", model["model"].nunique())
-    d.metric("Total Tokens", f"{total_tokens:,.0f}")
+    c1.metric(
+        "Total Sessions",
+        f"{benchmark['total_sessions'].sum():,}"
+    )
+
+    c2.metric(
+        "Total Spans",
+        f"{benchmark['total_spans'].sum():,}"
+    )
+
+    c3.metric("AI Models", model["model"].nunique())
+
+    c4.metric(
+        "Total Tokens",
+        compact_number(total_tokens),
+        help=f"Exact total: {total_tokens:,}"
+    )
 
     st.divider()
 
@@ -186,6 +251,7 @@ if page == "Agent Performance":
                 benchmark,
                 x="benchmark",
                 y="total_sessions",
+                color="benchmark",
                 title="Sessions by Benchmark"
             ))
 
@@ -194,16 +260,25 @@ if page == "Agent Performance":
                 benchmark,
                 x="benchmark",
                 y="success_rate_pct",
+                color="benchmark",
                 title="Benchmark Success Rate (%)"
             ))
 
-        st.dataframe(benchmark, hide_index=True)
+        display_table(benchmark, ["benchmark"])
 
     with tab2:
 
+        chart(px.bar(
+            model,
+            x="model",
+            y="associated_success_rate_pct",
+            color="model",
+            title="Associated Session Success Rate (%)"
+        ))
+
         st.caption(
-            "A session may be associated with multiple models. "
-            "Model-associated success rates are not causal measures."
+            "Model associations can overlap. "
+            "These metrics do not establish causal performance."
         )
 
         left, right = st.columns(2)
@@ -212,8 +287,8 @@ if page == "Agent Performance":
             chart(px.bar(
                 model,
                 x="model",
-                y="associated_success_rate_pct",
-                title="Associated Success Rate (%)"
+                y="model_tagged_spans",
+                title="Model-tagged Spans"
             ))
 
         with right:
@@ -221,17 +296,10 @@ if page == "Agent Performance":
                 model,
                 x="model",
                 y="p95_span_duration_ms",
-                title="P95 Span Latency (ms)"
+                title="P95 Span Duration (ms)"
             ))
 
-        chart(px.bar(
-            model,
-            x="model",
-            y="model_tagged_spans",
-            title="Model-Tagged Spans"
-        ))
-
-        st.dataframe(model, hide_index=True)
+        display_table(model, ["model"])
 
     with tab3:
 
@@ -240,7 +308,7 @@ if page == "Agent Performance":
         )
 
         selected = st.multiselect(
-            "Filter by Benchmark",
+            "Select benchmarks",
             options,
             default=options
         )
@@ -258,17 +326,20 @@ if page == "Agent Performance":
             title="Harness Success Rate (%)"
         ))
 
-        st.dataframe(filtered, hide_index=True)
+        display_table(
+            filtered,
+            ["benchmark", "harness"]
+        )
 
 
-# 5. Reliability analytics
+# 5. Reliability Analytics
 
 elif page == "Reliability Analytics":
 
     st.title("Reliability Analytics")
     st.caption("Historical reliability and outcome trends")
 
-    daily = read_delta(
+    daily = read_data(
         GOLD / "agg_daily_reliability"
     )
 
@@ -281,20 +352,20 @@ elif page == "Reliability Analytics":
 
     daily = daily.sort_values("date_value")
 
-    successes = daily["successful_sessions"].sum()
-    failures = daily["failed_sessions"].sum()
+    successful = daily["successful_sessions"].sum()
+    failed = daily["failed_sessions"].sum()
     known = daily["known_outcomes"].sum()
 
-    a, b, c, d = st.columns(4)
+    c1, c2, c3, c4 = st.columns(4)
 
-    a.metric(
+    c1.metric(
         "Success Rate",
-        f"{percentage(successes, known):.2f}%"
+        f"{percentage(successful, known):.2f}%"
     )
 
-    b.metric("Successful Sessions", f"{successes:,.0f}")
-    c.metric("Failed Sessions", f"{failures:,.0f}")
-    d.metric("Known Outcomes", f"{known:,.0f}")
+    c2.metric("Successful", f"{successful:,}")
+    c3.metric("Failed", f"{failed:,}")
+    c4.metric("Known Outcomes", f"{known:,}")
 
     chart(px.line(
         daily,
@@ -309,11 +380,12 @@ elif page == "Reliability Analytics":
     chart(px.bar(
         daily,
         x="date_value",
-        y=[
-            "successful_sessions",
-            "failed_sessions"
-        ],
-        title="Daily Session Outcomes"
+        y=["successful_sessions", "failed_sessions"],
+        title="Daily Session Outcomes",
+        color_discrete_sequence=[
+            "#63744A",
+            "#9B4A31"
+        ]
     ))
 
     chart(px.line(
@@ -323,89 +395,102 @@ elif page == "Reliability Analytics":
         title="Daily Token Usage"
     ))
 
-    st.dataframe(daily, hide_index=True)
+    display_table(daily, ["date_value"])
 
 
-# 6. Live streaming
+# 6. Streaming Analytics
 
 elif page == "Live Streaming":
 
-    st.title("Live Streaming")
-    st.caption("Kafka and Spark Structured Streaming metrics")
-
-    auto_refresh = st.toggle(
-        "Auto-refresh every 5 seconds",
-        value=False
+    st.title(
+        "Streaming Replay" if public_demo
+        else "Live Streaming"
     )
+
+    st.caption(
+        "Kafka and Spark Structured Streaming metrics"
+    )
+
+    auto_refresh = False
+
+    if not public_demo:
+        auto_refresh = st.toggle(
+            "Auto-refresh every 5 seconds",
+            value=False
+        )
+    else:
+        st.caption(
+            "Saved metrics from a previous streaming replay."
+        )
 
     @st.fragment(
         run_every=5 if auto_refresh else None
     )
     def streaming_dashboard():
 
-        live = read_delta(
+        metrics = read_data(
             STREAM_GOLD / "agg_minute_metrics"
         )
 
-        if live.empty:
-            st.info("Waiting for streaming data.")
+        if metrics.empty:
             return
 
-        live = live.sort_values("window_start")
+        metrics = metrics.sort_values("window_start")
 
-        events = live["total_spans"].sum()
-        errors = live["error_spans"].sum()
+        metrics["window"] = pd.to_datetime(
+            metrics["window_start"],
+            utc=True
+        ).dt.strftime("%b %d, %H:%M UTC")
 
-        a, b, c, d = st.columns(4)
+        total = metrics["total_spans"].sum()
+        errors = metrics["error_spans"].sum()
 
-        a.metric("Aggregated Events", f"{events:,.0f}")
-        b.metric("Error Events", f"{errors:,.0f}")
+        c1, c2, c3, c4 = st.columns(4)
 
-        c.metric(
+        c1.metric("Events", f"{total:,}")
+        c2.metric("Errors", f"{errors:,}")
+        c3.metric(
             "Error Rate",
-            f"{percentage(errors, events):.2f}%"
+            f"{percentage(errors, total):.2f}%"
         )
-
-        d.metric("Time Windows", len(live))
+        c4.metric("Time Windows", len(metrics))
 
         st.caption(
-            "Latest window: "
-            + str(live["window_start"].max())
+            f"Latest observed window: "
+            f"{metrics['window_start'].max()}"
         )
 
         left, right = st.columns(2)
 
         with left:
             chart(px.bar(
-                live,
-                x="window_start",
+                metrics,
+                x="window",
                 y="total_spans",
                 title="Events per Minute"
             ))
 
         with right:
-            chart(px.line(
-                live,
-                x="window_start",
+            chart(px.scatter(
+                metrics,
+                x="window",
                 y="error_rate_pct",
-                markers=True,
                 title="Streaming Error Rate (%)"
             ))
 
-        chart(px.line(
-            live,
-            x="window_start",
+        chart(px.scatter(
+            metrics,
+            x="window",
             y=[
                 "avg_duration_ms",
                 "max_duration_ms"
             ],
-            markers=True,
             title="Streaming Latency (ms)"
         ))
 
         chart(px.bar(
-            live,
-            x="window_start",
+            metrics,
+            x="window",
             y=[
                 "total_input_tokens",
                 "total_output_tokens"
@@ -413,102 +498,124 @@ elif page == "Live Streaming":
             title="Streaming Token Usage"
         ))
 
-        st.dataframe(live, hide_index=True)
+        display_table(metrics, ["window_start"])
 
     streaming_dashboard()
 
 
-# 7. Pipeline monitoring
+# 7. Pipeline Monitoring
 
 elif page == "Pipeline Monitoring":
 
     st.title("Pipeline Monitoring")
-    st.caption("Airflow execution events and local alerts")
 
-    events = read_monitoring()
+    event_types = [
+        "TASK_SUCCESS",
+        "TASK_RETRY",
+        "TASK_FAILED",
+        "PIPELINE_SUCCESS",
+        "PIPELINE_FAILED"
+    ]
 
-    if events.empty:
-        st.info("No monitoring events recorded yet.")
-        st.stop()
+    if public_demo:
 
-    events["timestamp"] = pd.to_datetime(
-        events["timestamp"],
-        utc=True,
-        errors="coerce"
-    )
+        st.caption("Controlled Airflow monitoring test results")
 
-    dag_options = ["All DAGs"] + sorted(
-        events["dag_id"].dropna().unique()
-    )
+        summary_file = DEMO / "monitoring_summary.json"
 
-    selected_dag = st.selectbox(
-        "Select DAG",
-        dag_options
-    )
+        if not summary_file.exists():
+            st.warning("Monitoring snapshot unavailable.")
+            st.stop()
 
-    if selected_dag != "All DAGs":
-        events = events[
-            events["dag_id"] == selected_dag
+        with summary_file.open() as file:
+            counts = json.load(file)
+
+        st.info(
+            "Failures shown here were deliberately triggered "
+            "to validate retry and alerting behavior."
+        )
+
+    else:
+
+        st.caption("Airflow execution events and local alerts")
+
+        events = read_monitoring()
+
+        if events.empty:
+            st.warning("No monitoring events available.")
+            st.stop()
+
+        dags = [
+            "All DAGs"
+        ] + sorted(events["dag_id"].unique())
+
+        selected = st.selectbox("Select DAG", dags)
+
+        if selected != "All DAGs":
+            events = events[
+                events["dag_id"] == selected
+            ]
+
+        counts = (
+            events["event_type"]
+            .value_counts()
+            .to_dict()
+        )
+
+    c1, c2, c3, c4, c5 = st.columns(5)
+
+    c1.metric("Task Success", counts.get("TASK_SUCCESS", 0))
+    c2.metric("Retries", counts.get("TASK_RETRY", 0))
+    c3.metric("Task Failed", counts.get("TASK_FAILED", 0))
+    c4.metric("DAG Success", counts.get("PIPELINE_SUCCESS", 0))
+    c5.metric("DAG Failed", counts.get("PIPELINE_FAILED", 0))
+
+    distribution = pd.DataFrame({
+        "event_type": event_types,
+        "events": [
+            counts.get(event, 0)
+            for event in event_types
         ]
-
-    counts = events["event_type"].value_counts()
-
-    a, b, c, d = st.columns(4)
-
-    a.metric(
-        "Task Success Events",
-        int(counts.get("TASK_SUCCESS", 0))
-    )
-
-    b.metric(
-        "Retry Events",
-        int(counts.get("TASK_RETRY", 0))
-    )
-
-    c.metric(
-        "Task Failure Events",
-        int(counts.get("TASK_FAILED", 0))
-    )
-
-    d.metric(
-        "Pipeline Failure Events",
-        int(counts.get("PIPELINE_FAILED", 0))
-    )
-
-    summary = (
-        counts
-        .rename_axis("event_type")
-        .reset_index(name="events")
-    )
+    })
 
     chart(px.bar(
-        summary,
+        distribution,
         x="event_type",
         y="events",
         color="event_type",
-        title="Pipeline Event Distribution"
+        title="Pipeline Event Distribution",
+        color_discrete_map={
+            "TASK_SUCCESS": "#63744A",
+            "TASK_RETRY": "#BE8A38",
+            "TASK_FAILED": "#9B4A31",
+            "PIPELINE_SUCCESS": "#4C706D",
+            "PIPELINE_FAILED": "#6A526F"
+        }
     ))
 
-    st.info(
-        "Monitoring test DAG failures may be "
-        "intentionally simulated."
-    )
+    if not public_demo:
 
-    st.subheader("Recent Execution Events")
+        st.subheader("Recent Events")
 
-    st.dataframe(
-        events.sort_values(
-            "timestamp",
-            ascending=False
-        ),
-        hide_index=True
-    )
+        events["timestamp"] = pd.to_datetime(
+            events["timestamp"],
+            utc=True,
+            errors="coerce"
+        )
+
+        display_table(
+            events.sort_values(
+                "timestamp",
+                ascending=False
+            )
+        )
 
 
 # 8. Footer
 
 st.divider()
+
 st.caption(
     "AgentPulse | Batch & Streaming Analytics | "
-    "Delta Lake • Kafka • Spark • Airflow"
+    "Delta Lake · Kafka · Spark · Airflow"
 )
