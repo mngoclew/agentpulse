@@ -1,0 +1,25 @@
+[theme]
+base = "light"
+
+primaryColor = "#9B4A31"
+backgroundColor = "#F8F3E9"
+secondaryBackgroundColor = "#EFE6D8"
+textColor = "#2C2425"
+borderColor = "#D8CABA"
+
+font = "'Space Grotesk':https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400..700&display=swap, sans-serif"
+headingFont = "Fraunces:https://fonts.googleapis.com/css2?family=Fraunces:wght@400..800&display=swap, serif"
+codeFont = "monospace"
+
+baseRadius = "0.5rem"
+buttonRadius = "0.5rem"
+
+metricValueFontSize = "1.9rem"
+metricValueFontWeight = 600
+
+[theme.sidebar]
+backgroundColor = "#2C2425"
+secondaryBackgroundColor = "#3B3031"
+textColor = "#F8F3E9"
+primaryColor = "#E8AD75"
+borderColor = "#594748"
